@@ -6,18 +6,22 @@ All notable changes to Simons are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-04
+
 ### Changed
 
 - Known-future covariates are read by the model alone by default. `xreg=True` turns on the
-  in-context regression on them (XReg).
+  in-context regression on them (XReg). ([#33](https://github.com/Abel-ai-lab/Simons/pull/33))
 
 ### Fixed
 
 - `Simons.from_pretrained` works when PyTorch's default dtype is float64.
+  ([#33](https://github.com/Abel-ai-lab/Simons/pull/33))
 
 ### Documentation
 
 - `docs/MODEL.md` describes test-time augmentation and updates the CPU table for covariates.
+  ([#33](https://github.com/Abel-ai-lab/Simons/pull/33))
 
 ## [0.1.3.post3] - 2026-11-26
 
@@ -111,7 +115,8 @@ All notable changes to Simons are recorded here. The format follows
 Initial release: inference and training code, the training recipe, and the weights of
 Simons-25M, Simons-60M, Simons-178M and Simons-297M.
 
-[Unreleased]: https://github.com/Abel-ai-lab/Simons/compare/v0.1.3.post3...HEAD
+[Unreleased]: https://github.com/Abel-ai-lab/Simons/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/Abel-ai-lab/Simons/compare/v0.1.3.post3...v0.1.4
 [0.1.3.post3]: https://github.com/Abel-ai-lab/Simons/compare/v0.1.3.post2...v0.1.3.post3
 [0.1.3.post2]: https://github.com/Abel-ai-lab/Simons/compare/v0.1.3.post1...v0.1.3.post2
 [0.1.3.post1]: https://github.com/Abel-ai-lab/Simons/compare/v0.1.3...v0.1.3.post1
