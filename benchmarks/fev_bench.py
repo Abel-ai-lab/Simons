@@ -7,8 +7,8 @@ With this file at models/simons/model.py in a fev checkout:
 
 `model` selects a released model id. Targets are forecast jointly in groups of at most 32,
 using up to 16 known-future covariates. Categorical history and horizon are coded separately
-(`shared_categories=False`). The checkpoint's forecast rules are applied, and the median
-is the point forecast. CUDA uses bf16 for the trunk and fp32 for embedding, norm and head."""
+(`shared_categories=False`). `xreg=True` turns on XReg, and the median is the point forecast.
+CUDA uses bf16 for the trunk and fp32 for embedding, norm and head."""
 
 from typing import ClassVar
 
@@ -24,11 +24,12 @@ class SimonsModel(fev.ForecastingModel):
     trained_on_datasets: ClassVar[list[str]] = []
 
     def __init__(self, model: str = "abel-lab/Simons-297M", device: str = "auto",
-                 batch_size: int = 256):
+                 batch_size: int = 256, xreg: bool = False):
         super().__init__()
         self.model = model
         self.device = device
         self.batch_size = batch_size
+        self.xreg = xreg
         self._simons = None
 
     def _fit_predict(self, task: fev.Task) -> list[dict[str, list[dict]]]:
@@ -79,6 +80,7 @@ class SimonsModel(fev.ForecastingModel):
             past_covariates=past_covariates,
             shared_categories=False,
             batch_size=self.batch_size,
+            xreg=self.xreg,
         )
         quantiles = np.stack(outputs)  # [items, variates, horizon, 9]: items are passed as [V, T]
         predictions = {}

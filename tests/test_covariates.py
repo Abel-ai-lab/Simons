@@ -25,7 +25,7 @@ def cases():
 
 def test_matches_training_code(tiny, cases):
     history = torch.from_numpy(cases["cov_history"])
-    q = tiny.forecast(history, 16, covariates=list(cases["cov_covariates"]))
+    q = tiny.forecast(history, 16, covariates=list(cases["cov_covariates"]), xreg=True)
     np.testing.assert_allclose(q.numpy(), cases["cov_expected"], rtol=1e-5, atol=1e-5)
     np.testing.assert_allclose(tiny.forecast(history, 16).numpy(), cases["plain_expected"],
                                rtol=1e-5, atol=1e-5)
@@ -33,7 +33,8 @@ def test_matches_training_code(tiny, cases):
 
 def test_matches_training_code_beyond_one_pass(tiny, cases):
     history = torch.from_numpy(cases["cov_history"])
-    q = tiny.forecast(history, 80, covariates=torch.from_numpy(cases["long_covariates"]))
+    q = tiny.forecast(history, 80, covariates=torch.from_numpy(cases["long_covariates"]),
+                      xreg=True)
     np.testing.assert_allclose(q.numpy(), cases["long_expected"], rtol=1e-5, atol=1e-5)
 
 
@@ -133,7 +134,8 @@ def test_unread_covariates_are_dropped_without_changing_the_forecast(tiny, cases
     assert torch.isfinite(kept).any(-1).sum(-1).max() == 16
 
 
-def test_row_crop_and_shared_rows_are_exact(tiny, cases, monkeypatch):
+@pytest.mark.parametrize("xreg", [False, True])
+def test_row_crop_and_shared_rows_are_exact(tiny, cases, monkeypatch, xreg):
     import simons.model as model_module
 
     history = torch.from_numpy(cases["cov_history"]).clone()
@@ -150,13 +152,13 @@ def test_row_crop_and_shared_rows_are_exact(tiny, cases, monkeypatch):
                         lambda *a: crops.append(row_crops(*a)) or crops[-1])
     monkeypatch.setattr(model_module, "shared_rows",
                         lambda *a: shared.append(shared_rows(*a)) or shared[-1])
-    fast = tiny.forecast(history, 16, covariates=covs)
+    fast = tiny.forecast(history, 16, covariates=covs, xreg=xreg)
     assert any(len(c.unique()) > 1 for c in crops)
     assert any(compute is not None for compute, _ in shared)
     monkeypatch.setattr(model_module, "row_crops", lambda start, *_: torch.zeros(
         start.shape[0], dtype=torch.long, device=start.device))
     monkeypatch.setattr(model_module, "shared_rows", lambda *_: (None, None))
-    full = tiny.forecast(history, 16, covariates=covs)
+    full = tiny.forecast(history, 16, covariates=covs, xreg=xreg)
     torch.testing.assert_close(fast, full, rtol=1e-5, atol=1e-5, equal_nan=True)
 
 
@@ -180,6 +182,18 @@ def rollouts(monkeypatch):
 
     monkeypatch.setattr(forecast_module, "rollout", recorded)
     return seen
+
+
+def test_xreg_off_by_default(tiny, no_xreg, cases):
+    """Without `xreg`, the model reads the covariates alone, as a checkpoint without XReg does."""
+    history = torch.from_numpy(cases["cov_history"])
+    covs = list(cases["cov_covariates"])
+    rows = tiny.forecast(history, 16, covariates=covs)
+    assert torch.equal(rows, no_xreg.forecast(history, 16, covariates=covs))
+    assert torch.equal(rows, no_xreg.forecast(history, 16, covariates=covs, xreg=True))
+    # Rows 2-3 are longer than the fixture's rows_only_history, so XReg never runs on them.
+    np.testing.assert_allclose(rows[2:].numpy(), cases["cov_expected"][2:], rtol=1e-5, atol=1e-5)
+    assert not torch.equal(rows[:2], tiny.forecast(history, 16, covariates=covs, xreg=True)[:2])
 
 
 def _square_root_views(rollouts):

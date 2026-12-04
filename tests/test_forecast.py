@@ -55,6 +55,27 @@ def test_series_api_matches_batched(model):
                                    atol=1e-4)
 
 
+def test_float64_default_dtype():
+    """Loading and forecasting work when torch's default dtype is float64."""
+    fixture = Path(__file__).parent / "fixtures" / "covariates"
+    cases = np.load(fixture / "cases.npz")
+    history = torch.from_numpy(cases["cov_history"])
+    covariates = torch.from_numpy(cases["cov_covariates"])
+    model = Simons.from_pretrained(fixture)
+    expected = [model.forecast(history, 16, covariates=covariates, xreg=xreg)
+                for xreg in (False, True)]
+    before = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    try:
+        loaded = Simons.from_pretrained(fixture)
+        assert next(loaded.parameters()).dtype == torch.float32
+        for xreg, q in zip((False, True), expected):
+            torch.testing.assert_close(loaded.forecast(history, 16, covariates=covariates,
+                                                       xreg=xreg), q)
+    finally:
+        torch.set_default_dtype(before)
+
+
 def test_save_and_load(model, tmp_path):
     model.save_pretrained(tmp_path)
     loaded = Simons.from_pretrained(tmp_path)
