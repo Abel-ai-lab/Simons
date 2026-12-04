@@ -83,8 +83,9 @@ The chain, in order:
    - 25M, 60M and 178M: the uniform average of stage 4 and stage 4-long (Model soups);
    - 297M: 0.5 x stage 3 + 0.5 x stage 4 (WiSE-FT).
 6. **Export.** It writes a model folder. The folder's config carries the covariate settings and
-   the forecast-time rules: XReg with its backtest guard, and covariate rows only for long
-   histories. The 25M and 60M are exported to read the last 16,384 steps (`export_context_length`).
+   the test-time augmentation that `xreg=True` applies: XReg with its backtest guard, skipped
+   for histories longer than 4,096 steps. The 25M and 60M are exported to read the last 16,384 steps
+   (`export_context_length`).
 
 Stages 1 to 4 train with the quantile (pinball) loss, NorMuon and AdamW.
 

@@ -6,6 +6,19 @@ All notable changes to Simons are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Known-future covariates are read by the model alone by default. `xreg=True` turns on the
+  in-context regression on them (XReg).
+
+### Fixed
+
+- `Simons.from_pretrained` works when PyTorch's default dtype is float64.
+
+### Documentation
+
+- `docs/MODEL.md` describes test-time augmentation and updates the CPU table for covariates.
+
 ## [0.1.3.post3] - 2026-11-26
 
 ### Changed

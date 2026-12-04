@@ -115,6 +115,9 @@ outputs = forecast_series(
 
 - **`views=False`** turns off the transformed views of the history that a forecast combines by
   default. Forecasts are faster and slightly less accurate.
+- **`xreg=True`** adds a ridge regression on the known-future covariates to the forecast. It suits
+  effects that are linear and stable over time. See
+  [test-time augmentation](MODEL.md#test-time-augmentation).
 - **`batch_size`** in `forecast_series` sets how many series go into one call. Lower it when
   memory runs out; use 16 on a CPU.
 - **GluonTS.** After `pip install gluonts`,

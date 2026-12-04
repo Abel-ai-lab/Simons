@@ -52,7 +52,7 @@ Peak memory in GiB at 2 CPU threads:
 | Request | Simons-25M | Simons-60M | Simons-178M | Simons-297M |
 |---|---|---|---|---|
 | 1 series, 2,688 steps | 0.44 | 0.68 | 1.56 | 2.45 |
-| 1 series, 2,688 steps, 16 covariates | 0.97 | 1.30 | 2.00 | 2.66 |
+| 1 series, 2,688 steps, 16 covariates | 0.74 | 0.95 | 1.56 | 2.45 |
 | 1 series, 32,768 steps | 0.69 | 0.82 | 1.56 | 2.45 |
 | 64 series, 2,688 steps | 0.67 | 0.96 | 1.63 | 2.45 |
 
@@ -61,7 +61,7 @@ Seconds per forecast at 2 CPU threads (4 threads in parentheses):
 | Request | Simons-25M | Simons-60M | Simons-178M | Simons-297M |
 |---|---|---|---|---|
 | 1 series, 2,688 steps | 0.1 (0.1) | 0.1 (0.1) | 0.4 (0.3) | 0.7 (0.5) |
-| 1 series, 2,688 steps, 16 covariates | 1.2 (0.9) | 2.4 (1.7) | 6.9 (4.7) | 11.2 (7.7) |
+| 1 series, 2,688 steps, 16 covariates | 0.5 (0.3) | 1.0 (0.7) | 2.9 (2.0) | 4.7 (3.2) |
 | 1 series, 32,768 steps | 0.1 (0.1) | 0.3 (0.2) | 1.2 (0.8) | 1.9 (1.3) |
 | 64 series, 2,688 steps | 4.4 (3.0) | 8.8 (6.1) | 26.2 (18.1) | 43.1 (29.5) |
 
@@ -80,10 +80,26 @@ Seconds per forecast at 2 CPU threads (4 threads in parentheses):
   Simons-178M and 297M. A 32,768-step history with such a cycle peaks at 1.7, 1.9, 5.4 and 5.8 GiB
   on the four sizes.
 
-## Forecast options
+## Test-time augmentation
 
-By default, forecasts combine transformed views of the history. Pass `views=False` to turn off
-these views. See [Getting started](GETTING_STARTED.md) for the input format,
+Two optional steps run at forecast time; neither changes the weights:
+
+- **Views**, on by default: forecasts of the history, its negative and its square roots, combined.
+  `views=False` turns them off.
+- **XReg**, off by default: a ridge regression on the known-future covariates, added to the
+  forecast. `xreg=True` turns it on.
+
+Simons-297M with each switch:
+
+| Setting | GIFT-Eval CRPS | fev-bench SQL skill | Forecast time |
+|---|---|---|---|
+| Default | 0.4574 | 49.06% | 1x |
+| `views=False` | 0.4648 | 48.52% | 0.32x on GIFT-Eval |
+| `xreg=True` | 0.4574 | 49.08% | Up to 2.6x with covariates |
+
+fev-bench here is with the current code; the Scores table gives the submitted runs.
+
+See [Getting started](GETTING_STARTED.md) for the input format,
 [covariates](GETTING_STARTED.md#covariates) and [fine-tuning](GETTING_STARTED.md#fine-tune), the
 README for the [training quickstart](../README.md#train), and [Training](TRAINING.md) for the
 recipe of the released models.

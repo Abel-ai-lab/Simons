@@ -433,7 +433,8 @@ class Simons(nn.Module):
                                           allow_patterns=["config.json", "model.safetensors"]))
         model = cls(SimonsConfig.from_json(path / "config.json"))
         model.load_state_dict(load_file(path / "model.safetensors"))
-        return model.to(device).eval()
+        # float32 also when torch's default dtype is float64
+        return model.to(device=device, dtype=torch.float32).eval()
 
     def save_pretrained(self, path):
         from safetensors.torch import save_file

@@ -336,12 +336,13 @@ def _backtest_covariates(covariates: torch.Tensor, horizon: int) -> torch.Tensor
     return past
 
 
-def _covariate_rules(model, history, horizon, series_ids, covariates, views, mixed):
-    """Select XReg per row using history length and a held-out pinball-loss comparison."""
+def _covariate_rules(model, history, horizon, series_ids, covariates, views, mixed, xreg):
+    """Without `xreg`, the model reads the covariates alone; with it, select XReg per row using
+    history length and a held-out pinball-loss comparison."""
     c = model.config
     batch, device = history.shape[0], history.device
     observed = torch.isfinite(history).sum(-1).amin(-1)
-    if not c.xreg:
+    if not (xreg and c.xreg):
         long = torch.ones(batch, dtype=torch.bool, device=device)
     elif c.rows_only_history > 0:
         long = observed > c.rows_only_history
@@ -391,10 +392,13 @@ def _covariate_rules(model, history, horizon, series_ids, covariates, views, mix
 
 @torch.inference_mode()
 def forecast(model, history, horizon: int, series_ids=None, covariates=None,
-             views: bool | None = None, mixed: bool | None = None) -> torch.Tensor:
+             views: bool | None = None, mixed: bool | None = None,
+             xreg: bool = False) -> torch.Tensor:
     """[B,T]/[B,V,T] history -> [B,H,9]/[B,V,H,9] quantiles; NaN = missing, V <= 32.
     Equal series_ids [B,V] group variates; covariates [B,C,T+horizon] or B None/[C_b,T+horizon].
-    Read <= context_length steps and 16 usable covariates; rescale if std is below about 1e-4."""
+    Read <= context_length steps and 16 usable covariates; rescale if std is below about 1e-4.
+    Covariates are read as covariate rows; `xreg=True` adds the checkpoint's in-context regression
+    (XReg) with its backtest guard."""
     if not torch.is_tensor(history):
         history = _float32(history)
     horizon = operator.index(horizon)
@@ -434,7 +438,7 @@ def forecast(model, history, horizon: int, series_ids=None, covariates=None,
     try:
         if covariates is not None:
             result = _covariate_rules(model, history, horizon, series_ids, covariates, views,
-                                      mixed)
+                                      mixed, xreg)
         else:
             history = F.pad(history, (context - history.shape[-1], 0), value=float("nan"))
             if views:
