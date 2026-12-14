@@ -6,6 +6,12 @@ All notable changes to Simons are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `forecast_series` is 1.2x to 1.9x faster on short series: batches are no longer padded to the
+  full context on the CPU. Forecasts are bit-identical.
+  ([#35](https://github.com/Abel-ai-lab/Simons/pull/35))
+
 ## [0.1.4] - 2026-12-04
 
 ### Changed
