@@ -454,8 +454,10 @@ def forecast(model, history, horizon: int, series_ids=None, covariates=None,
 
 
 def pack(histories: list, context: int):
-    """Pack [V,T] histories into (history [R,W,context], ids [R,W], input (row,slot) positions).
+    """Pack [V,T] histories into (history [R,W,L], ids [R,W], input (row,slot) positions), where
+    L = min(context, longest history); `forecast` pads shorter batches to the context itself.
     V and W <= 32; histories are right-aligned and cropped; id -1 marks padding."""
+    context = min(context, max(h.shape[-1] for h in histories))
     rows, row, used = [], [], 0
     for index, h in enumerate(histories):
         if used + len(h) > MAX_VARIATES:
@@ -575,8 +577,10 @@ def _forecast_packed(model, series: list, horizon: int, batch_size: int, **optio
             history, ids, places = pack(group, context)
             prediction = forecast(model, history, horizon, ids, **options).cpu().numpy()
             outputs += [prediction[r, o : o + len(h)] for (r, o), h in zip(places, group)]
+        owned = [[] for _ in chunk]
+        for out, index in zip(outputs, owner):
+            owned[index].append(out)
         for index, s in enumerate(chunk):
-            parts = [out for out, i in zip(outputs, owner) if i == index]
-            stacked = np.concatenate(parts)
+            stacked = np.concatenate(owned[index])
             results.append(stacked[0] if s.ndim == 1 else stacked)
     return results
