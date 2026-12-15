@@ -11,6 +11,10 @@ All notable changes to Simons are recorded here. The format follows
 - `forecast_series` is 1.2x to 1.9x faster on short series: batches are no longer padded to the
   full context on the CPU. Forecasts are bit-identical.
   ([#35](https://github.com/Abel-ai-lab/Simons/pull/35))
+- `forecast_series` no longer slows down on multivariate series when torch has more CPU threads
+  than usable cores, as in a container with a CPU limit: batches are filled with NumPy. On such
+  a machine, wide or long multivariate inputs are 2.7x to 24x faster; elsewhere the speed is
+  unchanged. Forecasts are bit-identical.
 
 ## [0.1.4] - 2026-12-04
 
