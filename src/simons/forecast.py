@@ -467,19 +467,21 @@ def pack(histories: list, context: int):
         used += len(h)
     rows.append(row)
     width = max(sum(len(histories[i]) for i in row) for row in rows)
-    batch = torch.full((len(rows), width, context), float("nan"))
-    ids = torch.full((len(rows), width), -1, dtype=torch.long)
+    # Filled in NumPy: torch would split each wide copy across its CPU threads, which is slow
+    # when there are more threads than usable cores (a container that reports the host's cores).
+    batch = np.full((len(rows), width, context), np.nan, dtype=np.float32)
+    ids = np.full((len(rows), width), -1, dtype=np.int64)
     places = [None] * len(histories)
     for r, row in enumerate(rows):
         offset = 0
         for index in row:
             h = histories[index]
             n = min(context, h.shape[-1])
-            batch[r, offset : offset + len(h), context - n :] = torch.from_numpy(h[:, -n:])
+            batch[r, offset : offset + len(h), context - n :] = h[:, -n:]
             ids[r, offset : offset + len(h)] = index
             places[index] = (r, offset)
             offset += len(h)
-    return batch, ids, places
+    return torch.from_numpy(batch), torch.from_numpy(ids), places
 
 
 def forecast_series(model, series: list, horizon: int, batch_size: int = 1024,
