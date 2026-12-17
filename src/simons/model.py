@@ -195,6 +195,12 @@ def rotate(x: torch.Tensor, rotary) -> torch.Tensor:
     cos, sin = (t.to(x.dtype) for t in rotary)
     half = x.shape[-1] // 2
     first, second = x[..., :half], x[..., half:]
+    if x.dtype == torch.bfloat16 and not torch.is_grad_enabled():
+        # Fewer kernels and no joining copy.
+        out = torch.empty(x.shape, dtype=x.dtype, device=x.device)
+        torch.mul(first, cos, out=out[..., :half]).addcmul_(second, sin, value=-1)
+        torch.mul(first, sin, out=out[..., half:]).addcmul_(second, cos)
+        return out
     return torch.cat([first * cos - second * sin, first * sin + second * cos], dim=-1)
 
 
@@ -259,7 +265,17 @@ def from_position(x: list, groups: list, before: torch.Tensor, first: int, size:
     return out
 
 
-def time_blocks(blocks, x, start: torch.Tensor, rotary, groups=None):
+def bf16_mask(mask: torch.Tensor) -> torch.Tensor:
+    """The additive bf16 form of a boolean attention mask, which scaled_dot_product_attention would
+    otherwise build in every block. Rows are stored at a multiple of 16, as its kernel needs."""
+    size = mask.shape[-1]
+    out = torch.full((*mask.shape[:-1], -(-size // 16) * 16), -math.inf, dtype=torch.bfloat16,
+                     device=mask.device)
+    out[..., :size].masked_fill_(mask, 0.0)
+    return out[..., :size]
+
+
+def time_blocks(blocks, x, start: torch.Tensor, rotary, groups=None, tail=None):
     """Run time blocks on x [N,S,W] with started flags [N,S]. With `groups` (see `crop_groups`),
     x and the result list each group's activations [R,S-crop,W] from its crop."""
 
@@ -267,9 +283,12 @@ def time_blocks(blocks, x, start: torch.Tensor, rotary, groups=None):
         position = torch.arange(x.shape[1], device=x.device)
         query, key = position[:, None], position[None, :]
         mask = ((key <= query)[None] & (start[:, None, :] | (key == query)[None]))[:, None]
-        for block in blocks:
+        if torch.is_autocast_enabled("cuda") and not torch.is_grad_enabled():
+            mask = bf16_mask(mask)
+            rotary = tuple(t.to(torch.bfloat16) for t in rotary)
+        for block in blocks[:-1]:
             x = block(x, mask, rotary=rotary)
-        return x
+        return blocks[-1](x, mask, rotary=rotary, tail=tail)
 
     if groups is None:
         return run(x, start, rotary)
@@ -288,6 +307,49 @@ def time_blocks(blocks, x, start: torch.Tensor, rotary, groups=None):
         if bool(rest.any()):
             y[rest] = run(xs[rest], ss[rest], tuple(t[rest] for t in rs))
         out.append(y)
+    return out
+
+
+ROW_CROP = 32  # `needed_blocks` drops leading empty positions in multiples of this many
+SPLIT_TOKENS = 2048  # and runs rows separately only to skip at least this many tokens
+
+
+def worthwhile_crops(crops: torch.Tensor) -> torch.Tensor:
+    """Lower the crops [N] of small sets of rows to the next crop in use, where a pass of their own
+    would cost more than the tokens it skips. Rows with crop -1 (not needed) stay as they are."""
+    levels, counts = (t.tolist() for t in torch.unique(crops, return_counts=True))
+    if levels[0] < 0:
+        levels, counts = levels[1:], counts[1:]
+    keep, rows = levels[:1], 0
+    for i in range(len(levels) - 1, 0, -1):
+        rows += counts[i]
+        if rows * (levels[i] - levels[i - 1]) >= SPLIT_TOKENS:
+            keep.append(levels[i])
+            rows = 0
+    if len(keep) == len(levels):
+        return crops
+    keep = torch.tensor(sorted(keep), device=crops.device)
+    lowered = keep[(torch.searchsorted(keep, crops, right=True) - 1).clamp_min(0)]
+    return torch.where(crops < 0, crops, lowered)
+
+
+def needed_blocks(blocks, x, start: torch.Tensor, rotary, series_ids: torch.Tensor, tail: int):
+    """Time blocks on x [N,S,W] for its last `tail` positions, without the work they do not read:
+    positions before a row's first observed token, and rows of series with no observation (mostly
+    the padding of packed batches), whose features are 0. Equal to `time_blocks` up to rounding."""
+    last = x.shape[1] - tail
+    seen = start.any(-1)
+    same = series_ids[..., None] == series_ids[:, None]
+    used = (same & seen.view(series_ids.shape)[:, None]).any(-1).reshape(-1)
+    first = torch.where(seen, start.int().argmax(-1), last).clamp_max(last)
+    crops = torch.where(used, first // ROW_CROP * ROW_CROP, -1)
+    groups = crop_groups(worthwhile_crops(crops))
+    out = x.new_zeros(len(x), tail, x.shape[-1])
+    for crop, rows in groups:
+        if crop >= 0:
+            part = tuple(t[rows][:, :, crop:] for t in rotary)
+            y = time_blocks(blocks, x[rows, crop:], start[rows, crop:], part, tail=tail)
+            out[rows] = y.to(out.dtype)
     return out
 
 
@@ -383,12 +445,16 @@ class Block(nn.Module):
             nn.Linear(4 * config.width, config.width),
         )
 
-    def forward(self, x: torch.Tensor, mask: torch.Tensor, rotary=None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, mask: torch.Tensor, rotary=None,
+                tail: int | None = None) -> torch.Tensor:
+        """With `tail`, return only the last `tail` positions; they still read all of x."""
         n, s, width = x.shape
         q, k, v = self.qkv(self.attention_norm(x)).view(n, s, 3, self.heads, -1).unbind(2)
         q, k, v = (t.transpose(1, 2) for t in (q, k, v))
         if self.causal:
             q, k = rotate(q, rotary), rotate(k, rotary)
+        if tail is not None:
+            x, q, mask, s = x[:, s - tail:], q[:, :, s - tail:], mask[:, :, s - tail:], tail
         attended = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
         x = x + self.out(attended.transpose(1, 2).reshape(n, s, width))
         return x + self.mlp(self.mlp_norm(x))
@@ -627,8 +693,11 @@ class Simons(nn.Module):
         blocks = list(self.time_blocks)
         if roles is None:
             x = self._embed(tokens, far_tokens, mixed).reshape(batch * variates, size, -1)
-            x = time_blocks(blocks, x, start, rotary, None)
-            x = x.reshape(batch, variates, size, -1)[:, :, size - tail:]
+            if mixed and not torch.is_grad_enabled():
+                x = needed_blocks(blocks, x, start, rotary, series_ids, tail)
+            else:
+                x = time_blocks(blocks, x, start, rotary)[:, size - tail:]
+            x = x.reshape(batch, variates, tail, -1)
             related = related.view(batch, size, 1, variates, variates)[:, size - tail:]
             x = x.transpose(1, 2).reshape(batch * tail, variates, -1)
             x = self.variate_block(x, related.flatten(0, 1))

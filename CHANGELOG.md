@@ -15,6 +15,12 @@ All notable changes to Simons are recorded here. The format follows
   than usable cores, as in a container with a CPU limit: batches are filled with NumPy. On such
   a machine, wide or long multivariate inputs are 2.7x to 24x faster; elsewhere the speed is
   unchanged. Forecasts are bit-identical.
+  ([#36](https://github.com/Abel-ai-lab/Simons/pull/36))
+- Forecasts on CUDA without covariates are faster: about 1.1x on most inputs, 1.3x to 1.4x on
+  series of mixed lengths and 1.7x to 1.9x on multivariate series (A100). The model skips
+  positions and rows that hold no data, and its last time block computes only the positions that
+  are read. Forecasts are equal up to bf16 rounding, not bit-identical; full-precision forecasts
+  are unchanged.
 
 ## [0.1.4] - 2026-12-04
 
