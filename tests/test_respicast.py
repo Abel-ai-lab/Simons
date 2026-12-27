@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-PATH = Path(__file__).parents[1] / "benchmarks" / "respicast.py"
+PATH = Path(__file__).parents[1] / "benchmarks" / "respicast" / "forecast.py"
 spec = importlib.util.spec_from_file_location("respicast", PATH)
 respicast = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(respicast)

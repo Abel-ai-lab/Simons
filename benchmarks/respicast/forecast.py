@@ -12,8 +12,8 @@
 # ///
 """Simons-297M's weekly forecast for the RespiCast hub (ILI and ARI incidence in Europe).
 
-    uv run --script benchmarks/respicast.py status HUB   # the open round, and whether we are in
-    uv run --script benchmarks/respicast.py make HUB     # write and check the open round's file
+    uv run --script benchmarks/respicast/forecast.py status HUB  # the open round
+    uv run --script benchmarks/respicast/forecast.py make HUB    # write and check its file
 
 HUB is a checkout of european-modelling-hubs/RespiCast-SyndromicIndicators. The round, its target
 dates and the data all come from that checkout. The method is the one published in the hub's

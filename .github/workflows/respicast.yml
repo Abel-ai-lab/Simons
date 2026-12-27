@@ -1,4 +1,4 @@
-# Simons-297M's weekly submission to the RespiCast hub (benchmarks/respicast.py).
+# Simons-297M's weekly submission to the RespiCast hub (benchmarks/respicast/forecast.py).
 #
 # A round opens with the hub's Friday data update (sometimes as late as Monday) and closes on
 # Wednesday, 23:59 in Paris. Each run submits the open round if we are not in it yet. The Wednesday
@@ -16,7 +16,7 @@ on:
     - cron: "0 7 * * 2"
     - cron: "0 7,14 * * 3"   # Wednesday: last chance and check
   pull_request:   # makes the file, submits nothing
-    paths: [benchmarks/respicast.py*, .github/workflows/respicast.yml]
+    paths: [benchmarks/respicast/**, .github/workflows/respicast.yml]
   workflow_dispatch:
     inputs:
       submit:
@@ -50,7 +50,7 @@ jobs:
           git -C hub sparse-checkout set --no-cone /supporting-files/ /hub-config/ \
             /target-data/ERVISS/ /model-output/AbelAI-Simons297M/
           git -C hub checkout -q main
-          python3 benchmarks/respicast.py status hub | tee -a "$GITHUB_OUTPUT"
+          python3 benchmarks/respicast/forecast.py status hub | tee -a "$GITHUB_OUTPUT"
 
       - name: Look for an open pull request with this round's file
         id: pr
@@ -67,7 +67,7 @@ jobs:
         if: >-
           steps.hub.outputs.open == 'true' && steps.hub.outputs.submitted == 'false'
           && steps.pr.outputs.url == ''
-        run: uv run --script benchmarks/respicast.py make hub
+        run: uv run --script benchmarks/respicast/forecast.py make hub
 
       - uses: actions/upload-artifact@v7
         if: steps.make.outcome == 'success'
