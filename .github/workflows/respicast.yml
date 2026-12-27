@@ -1,0 +1,137 @@
+# Simons-297M's weekly submission to the RespiCast hub (benchmarks/respicast/forecast.py).
+#
+# A round opens with the hub's Friday data update (sometimes as late as Monday) and closes on
+# Wednesday, 23:59 in Paris. Each run submits the open round if we are not in it yet. The Wednesday
+# runs also fail if our file is not merged. GitHub emails a failed run to whoever last changed the
+# schedule below.
+#
+# Needs the secret RESPICAST_TOKEN: a classic personal access token with the scopes public_repo and
+# workflow. Its account owns the fork, which the first run creates, and opens the pull requests.
+name: RespiCast
+
+on:
+  schedule:
+    - cron: "0 7 * * 6"      # Saturday, after the Friday update
+    - cron: "0 7,19 * * 1"   # Monday, if the update came late
+    - cron: "0 7 * * 2"
+    - cron: "0 7,14 * * 3"   # Wednesday: last chance and check
+  pull_request:   # makes the file, submits nothing
+    paths: [benchmarks/respicast/**, .github/workflows/respicast.yml]
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: Open the pull request (off = only make the file)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: respicast
+
+env:
+  HUB: european-modelling-hubs/RespiCast-SyndromicIndicators
+  SUBMIT: ${{ github.event_name == 'schedule' || inputs.submit }}
+
+jobs:
+  submit:
+    # Skip forks.
+    if: github.repository == 'Abel-ai-lab/Simons'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Get the hub's round and data
+        id: hub
+        run: |
+          git clone -q --filter=blob:none --no-checkout "https://github.com/$HUB.git" hub
+          git -C hub sparse-checkout set --no-cone /supporting-files/ /hub-config/ \
+            /target-data/ERVISS/ /model-output/AbelAI-Simons297M/
+          git -C hub checkout -q main
+          python3 benchmarks/respicast/forecast.py status hub | tee -a "$GITHUB_OUTPUT"
+
+      - name: Look for an open pull request with this round's file
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ steps.hub.outputs.file }}
+        run: |
+          url=$(gh pr list -R "$HUB" --state open --limit 200 --json url,files \
+            --jq "[.[] | select(any(.files[]; .path == \"$FILE\"))][0].url // \"\"")
+          echo "url=$url" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Make the forecast
+        id: make
+        if: >-
+          steps.hub.outputs.open == 'true' && steps.hub.outputs.submitted == 'false'
+          && steps.pr.outputs.url == ''
+        run: uv run --script benchmarks/respicast/forecast.py make hub
+
+      - uses: actions/upload-artifact@v7
+        if: steps.make.outcome == 'success'
+        with:
+          name: respicast-${{ steps.hub.outputs.round }}
+          path: hub/${{ steps.hub.outputs.file }}
+
+      - name: Open the pull request
+        id: open
+        if: steps.make.outcome == 'success' && env.SUBMIT == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RESPICAST_TOKEN }}
+          ROUND: ${{ steps.hub.outputs.round }}
+          FILE: ${{ steps.hub.outputs.file }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::the secret RESPICAST_TOKEN is not set"; exit 1; }
+          login=$(gh api user --jq .login)
+          id=$(gh api user --jq .id)
+          gh repo fork "$HUB" --clone=false
+          fork=$(gh repo list "$login" --fork --limit 1000 --json name,parent --jq \
+            '.[] | select(.parent.owner.login + "/" + .parent.name == env.HUB) | .name')
+          gh repo sync "$login/$fork" --branch main --force
+          cd hub
+          git switch -q -c "simons-$ROUND"
+          git add --sparse "$FILE"
+          git -c user.name="$login" -c user.email="$id+$login@users.noreply.github.com" \
+            commit -q -m "AbelAI-Simons297M $ROUND"
+          gh auth setup-git
+          for _ in 1 2 3; do   # a fork made just now can take a moment
+            git push -q --force "https://github.com/$login/$fork.git" "simons-$ROUND" && break
+            sleep 20
+          done
+          url=$(gh pr create -R "$HUB" --head "$login:simons-$ROUND" --base main \
+            --title "AbelAI-Simons297M $ROUND" --body "Weekly forecast, origin date $ROUND.")
+          echo "url=$url" | tee -a "$GITHUB_OUTPUT"
+
+      # The hub validates and merges a correct file by itself, within minutes.
+      - name: Wait for the merge
+        if: env.SUBMIT == 'true' && (steps.open.outputs.url || steps.pr.outputs.url)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ steps.open.outputs.url || steps.pr.outputs.url }}
+        run: |
+          for _ in $(seq 40); do
+            state=$(gh pr view "$URL" --json state --jq .state)
+            [ "$state" = MERGED ] && exit 0
+            [ "$state" = CLOSED ] && break
+            sleep 30
+          done
+          echo "::error::$URL is not merged ($state)"
+          exit 1
+
+  check:
+    needs: submit
+    if: >-
+      always() && github.repository == 'Abel-ai-lab/Simons'
+      && startsWith(github.event.schedule, '0 7,14')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if today's deadline has no merged file from us
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          round=$(TZ=Europe/Paris date +%F)
+          gh api --silent \
+            "repos/$HUB/contents/model-output/AbelAI-Simons297M/$round-AbelAI-Simons297M.csv" ||
+            { echo "::error::no merged RespiCast file for $round, due today 23:59 Paris"; exit 1; }
