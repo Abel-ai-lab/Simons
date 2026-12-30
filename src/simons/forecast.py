@@ -454,10 +454,8 @@ def forecast(model, history, horizon: int, series_ids=None, covariates=None,
 
 
 def pack(histories: list, context: int):
-    """Pack [V,T] histories into (history [R,W,L], ids [R,W], input (row,slot) positions), where
-    L = min(context, longest history); `forecast` pads shorter batches to the context itself.
+    """Pack [V,T] histories into (history [R,W,context], ids [R,W], input (row,slot) positions).
     V and W <= 32; histories are right-aligned and cropped; id -1 marks padding."""
-    context = min(context, max(h.shape[-1] for h in histories))
     rows, row, used = [], [], 0
     for index, h in enumerate(histories):
         if used + len(h) > MAX_VARIATES:
@@ -467,21 +465,19 @@ def pack(histories: list, context: int):
         used += len(h)
     rows.append(row)
     width = max(sum(len(histories[i]) for i in row) for row in rows)
-    # Filled in NumPy: torch would split each wide copy across its CPU threads, which is slow
-    # when there are more threads than usable cores (a container that reports the host's cores).
-    batch = np.full((len(rows), width, context), np.nan, dtype=np.float32)
-    ids = np.full((len(rows), width), -1, dtype=np.int64)
+    batch = torch.full((len(rows), width, context), float("nan"))
+    ids = torch.full((len(rows), width), -1, dtype=torch.long)
     places = [None] * len(histories)
     for r, row in enumerate(rows):
         offset = 0
         for index in row:
             h = histories[index]
             n = min(context, h.shape[-1])
-            batch[r, offset : offset + len(h), context - n :] = h[:, -n:]
+            batch[r, offset : offset + len(h), context - n :] = torch.from_numpy(h[:, -n:])
             ids[r, offset : offset + len(h)] = index
             places[index] = (r, offset)
             offset += len(h)
-    return torch.from_numpy(batch), torch.from_numpy(ids), places
+    return batch, ids, places
 
 
 def forecast_series(model, series: list, horizon: int, batch_size: int = 1024,
@@ -579,10 +575,8 @@ def _forecast_packed(model, series: list, horizon: int, batch_size: int, **optio
             history, ids, places = pack(group, context)
             prediction = forecast(model, history, horizon, ids, **options).cpu().numpy()
             outputs += [prediction[r, o : o + len(h)] for (r, o), h in zip(places, group)]
-        owned = [[] for _ in chunk]
-        for out, index in zip(outputs, owner):
-            owned[index].append(out)
         for index, s in enumerate(chunk):
-            stacked = np.concatenate(owned[index])
+            parts = [out for out, i in zip(outputs, owner) if i == index]
+            stacked = np.concatenate(parts)
             results.append(stacked[0] if s.ndim == 1 else stacked)
     return results
